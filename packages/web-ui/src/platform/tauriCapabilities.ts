@@ -58,6 +58,8 @@ import {listenForColorSchemeChanges, prefersDarkColorScheme} from './systemColor
 
 export interface TauriPlatformOperations {
     chooseInputPath(options?: ChooseInputFileOptions): Promise<string | string[] | null>;
+    /** Multi-select variant of `chooseInputPath`. */
+    chooseInputPaths(options?: ChooseInputFileOptions): Promise<string | string[] | null>;
     chooseSavePath(options?: ChooseSaveTargetOptions): Promise<string | null>;
     chooseServerPath(options: ChooseServerPathOptions): Promise<string | null>;
     confirmDialog(request: PlatformDialogRequest): Promise<boolean>;
@@ -317,6 +319,13 @@ const defaultTauriOperations: TauriPlatformOperations = {
         };
         return openDialog(dialogOptions);
     },
+    chooseInputPaths: (options) =>
+        openDialog({
+            multiple: true,
+            directory: false,
+            ...(options?.title ? {title: options.title} : {}),
+            ...(options?.filters ? {filters: toDialogFilters(options.filters)} : {}),
+        }),
     chooseSavePath: (options) => {
         const dialogOptions: SaveDialogOptions = {
             ...(options?.title ? {title: options.title} : {}),
@@ -426,6 +435,17 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
         return typeof selected === 'string' && selected.trim().length > 0
             ? {name: selectedFileName(selected), reference: selected}
             : null;
+    }
+
+    async chooseInputFiles(options?: ChooseInputFileOptions): Promise<ChosenInputFile[]> {
+        this.require('chooseInputFile');
+        const selected = await this.operations.chooseInputPaths(options);
+        // A cancelled dialog is null; a multi-select dialog returns a list, and
+        // a single path is accepted too. Blank entries select nothing.
+        const paths = selected === null ? [] : Array.isArray(selected) ? selected : [selected];
+        return paths
+            .filter((path) => typeof path === 'string' && path.trim().length > 0)
+            .map((path) => ({name: selectedFileName(path), reference: path}));
     }
 
     async chooseSaveTarget(options?: ChooseSaveTargetOptions): Promise<ChosenSaveTarget | null> {

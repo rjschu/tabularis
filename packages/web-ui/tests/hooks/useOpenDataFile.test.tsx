@@ -4,7 +4,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
     call: vi.fn(),
     uploadFile: vi.fn(),
-    chooseInputFile: vi.fn(),
+    chooseInputFiles: vi.fn(),
     readInputBlob: vi.fn(),
     navigate: vi.fn(),
     connect: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock('@/hooks/useTabularisClient', () => ({
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => ({
         negotiation: {environment: mocks.environment},
-        chooseInputFile: mocks.chooseInputFile,
+        chooseInputFiles: mocks.chooseInputFiles,
         readInputBlob: mocks.readInputBlob,
     }),
 }));
@@ -72,7 +72,7 @@ describe('useOpenDataFile', () => {
         vi.clearAllMocks();
         mocks.environment = 'tauri';
         mocks.openConnectionIds = [];
-        mocks.chooseInputFile.mockResolvedValue(picked);
+        mocks.chooseInputFiles.mockResolvedValue([picked]);
         mocks.uploadFile.mockResolvedValue({token: 'upload-1'});
     });
 
@@ -82,7 +82,7 @@ describe('useOpenDataFile', () => {
 
         await act(() => result.current.open());
 
-        expect(mocks.chooseInputFile).toHaveBeenCalledWith({
+        expect(mocks.chooseInputFiles).toHaveBeenCalledWith({
             title: 'dataFiles.open',
             filters: [{name: 'dataFiles.fileFilter', extensions: ['csv', 'parquet', 'pq']}],
         });
@@ -112,7 +112,7 @@ describe('useOpenDataFile', () => {
 
         await act(() => result.current.open([{name: 'orders.csv', reference: 'browser-file:1'}]));
 
-        expect(mocks.chooseInputFile).not.toHaveBeenCalled();
+        expect(mocks.chooseInputFiles).not.toHaveBeenCalled();
         expect(mocks.uploadFile).toHaveBeenCalledWith({
             contents: blob,
             fileName: 'orders.csv',
@@ -136,8 +136,31 @@ describe('useOpenDataFile', () => {
         expect(mocks.switchConnection).toHaveBeenCalledWith('files-1');
     });
 
+    it('opens every file picked at once', async () => {
+        mocks.chooseInputFiles.mockResolvedValue([
+            picked,
+            {name: 'legs.csv', reference: '/data/legs.csv'},
+        ]);
+        backend({drivers: [sqlite, duckdb]});
+        const {result} = renderHook(() => useOpenDataFile());
+
+        await act(() => result.current.open());
+
+        expect(mocks.chooseInputFiles).toHaveBeenCalledTimes(1);
+        expect(mocks.call).toHaveBeenCalledWith('open_data_file', {
+            filePath: '/data/orders.csv',
+            workspaceName: 'dataFiles.workspaceName',
+        });
+        expect(mocks.call).toHaveBeenCalledWith('open_data_file', {
+            filePath: '/data/legs.csv',
+            workspaceName: 'dataFiles.workspaceName',
+        });
+        expect(commands().filter((c) => c === 'open_data_file')).toHaveLength(2);
+        expect(result.current.stage).toEqual({kind: 'idle'});
+    });
+
     it('does nothing when the picker is cancelled', async () => {
-        mocks.chooseInputFile.mockResolvedValue(null);
+        mocks.chooseInputFiles.mockResolvedValue([]);
         backend({drivers: [duckdb]});
         const {result} = renderHook(() => useOpenDataFile());
 

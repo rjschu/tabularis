@@ -86,21 +86,32 @@ function browserCapabilityNegotiation(serverFileBrowser: boolean): PlatformCapab
 }
 
 type BrowserFilePicker = (accept?: string) => Promise<File | null>;
+type BrowserFilesPicker = (accept?: string) => Promise<File[]>;
 
 export class BrowserPlatformCapabilities implements PlatformCapabilities {
     readonly negotiation: PlatformCapabilityNegotiation;
     private readonly client: TabularisClient;
     private readonly filePicker: BrowserFilePicker;
+    private readonly filesPicker: BrowserFilesPicker;
     private readonly inputFiles = new Map<string, File>();
 
     constructor(
         client: TabularisClient,
         filePicker: BrowserFilePicker = pickFile,
         serverFileBrowser = false,
+        filesPicker: BrowserFilesPicker = pickFiles,
     ) {
         this.client = client;
         this.filePicker = filePicker;
+        this.filesPicker = filesPicker;
         this.negotiation = browserCapabilityNegotiation(serverFileBrowser);
+    }
+
+    /** Keeps a picked file for later reads and returns its opaque reference. */
+    private register(file: File): ChosenInputFile {
+        const reference = `browser-file:${crypto.randomUUID()}`;
+        this.inputFiles.set(reference, file);
+        return {name: file.name, reference};
     }
 
     supports(capability: PlatformCapabilityName): boolean {
@@ -108,14 +119,13 @@ export class BrowserPlatformCapabilities implements PlatformCapabilities {
     }
 
     async chooseInputFile(options?: ChooseInputFileOptions): Promise<ChosenInputFile | null> {
-        const accept = options?.filters
-            ?.flatMap(({extensions}) => extensions.map((extension) => `.${extension}`))
-            .join(',');
-        const file = await this.filePicker(accept);
-        if (!file) return null;
-        const reference = `browser-file:${crypto.randomUUID()}`;
-        this.inputFiles.set(reference, file);
-        return {name: file.name, reference};
+        const file = await this.filePicker(acceptAttribute(options));
+        return file ? this.register(file) : null;
+    }
+
+    async chooseInputFiles(options?: ChooseInputFileOptions): Promise<ChosenInputFile[]> {
+        const files = await this.filesPicker(acceptAttribute(options));
+        return files.map((file) => this.register(file));
     }
 
     chooseSaveTarget(options: ChooseSaveTargetOptions = {}): Promise<ChosenSaveTarget | null> {
@@ -411,7 +421,22 @@ function pickImageFile(): Promise<File | null> {
     return pickFile('.png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml');
 }
 
-function pickFile(accept?: string): Promise<File | null> {
+/** `accept` attribute for a file input from the picker's filters. */
+function acceptAttribute(options?: ChooseInputFileOptions): string | undefined {
+    return options?.filters
+        ?.flatMap(({extensions}) => extensions.map((extension) => `.${extension}`))
+        .join(',');
+}
+
+async function pickFile(accept?: string): Promise<File | null> {
+    return (await pickInputFiles(accept, false))[0] ?? null;
+}
+
+function pickFiles(accept?: string): Promise<File[]> {
+    return pickInputFiles(accept, true);
+}
+
+function pickInputFiles(accept: string | undefined, multiple: boolean): Promise<File[]> {
     return new Promise((resolve) => {
         const input = document.createElement('input');
         let settled = false;
@@ -420,7 +445,7 @@ function pickFile(accept?: string): Promise<File | null> {
             settled = true;
             window.removeEventListener('focus', handleWindowFocus);
             input.remove();
-            resolve(input.files?.item(0) ?? null);
+            resolve(Array.from(input.files ?? []));
         };
         const handleWindowFocus = () => {
             window.setTimeout(finish, 0);
@@ -428,6 +453,7 @@ function pickFile(accept?: string): Promise<File | null> {
 
         input.type = 'file';
         input.hidden = true;
+        input.multiple = multiple;
         if (accept) input.accept = accept;
         input.addEventListener('change', finish, {once: true});
         window.addEventListener('focus', handleWindowFocus, {once: true});

@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/api/window', async (importOriginal) => ({
 
 const createOperations = (): TauriPlatformOperations => ({
     chooseInputPath: vi.fn(),
+    chooseInputPaths: vi.fn(),
     chooseSavePath: vi.fn(),
     chooseServerPath: vi.fn(),
     confirmDialog: vi.fn(),
@@ -119,6 +120,32 @@ describe('TauriPlatformCapabilities', () => {
         await expect(capabilities.readInputFile('/tmp/example.sql')).resolves.toEqual(
             new Uint8Array([1, 2, 3]),
         );
+    });
+
+    it('returns every path of a multi-select dialog and nothing when cancelled', async () => {
+        const operations = createOperations();
+        const capabilities = new TauriPlatformCapabilities(operations);
+        const options = {title: 'Open', filters: [{name: 'Data', extensions: ['csv']}]};
+
+        vi.mocked(operations.chooseInputPaths).mockResolvedValueOnce([
+            '/data/orders.csv',
+            '  ',
+            '/data/legs.csv',
+        ]);
+        await expect(capabilities.chooseInputFiles(options)).resolves.toEqual([
+            {name: 'orders.csv', reference: '/data/orders.csv'},
+            {name: 'legs.csv', reference: '/data/legs.csv'},
+        ]);
+        expect(operations.chooseInputPaths).toHaveBeenCalledWith(options);
+
+        vi.mocked(operations.chooseInputPaths).mockResolvedValueOnce('/data/one.csv');
+        await expect(capabilities.chooseInputFiles()).resolves.toEqual([
+            {name: 'one.csv', reference: '/data/one.csv'},
+        ]);
+
+        vi.mocked(operations.chooseInputPaths).mockResolvedValueOnce(null);
+        await expect(capabilities.chooseInputFiles()).resolves.toEqual([]);
+        expect(operations.chooseInputPath).not.toHaveBeenCalled();
     });
 
     it('adapts desktop BLOB paths and inline database values', async () => {

@@ -168,6 +168,12 @@ export interface PlatformCapabilities {
 
     supports(capability: PlatformCapabilityName): boolean;
     chooseInputFile(options?: ChooseInputFileOptions): Promise<ChosenInputFile | null>;
+    /**
+     * Lets the user pick one or more files at once. Resolves to an empty list
+     * when the picker is cancelled. Gated by the same `chooseInputFile`
+     * capability as the single-file picker.
+     */
+    chooseInputFiles(options?: ChooseInputFileOptions): Promise<ChosenInputFile[]>;
     chooseSaveTarget(options?: ChooseSaveTargetOptions): Promise<ChosenSaveTarget | null>;
     chooseServerPath(options: ChooseServerPathOptions): Promise<ChosenSaveTarget | null>;
     confirm(request: PlatformDialogRequest): Promise<boolean>;
