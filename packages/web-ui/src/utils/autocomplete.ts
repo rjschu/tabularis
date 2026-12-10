@@ -284,6 +284,39 @@ export function findOpenIdentifierQuote(
     return open;
 }
 
+/** Monaco action that (re)opens parameter hints at the cursor. */
+const PARAMETER_HINTS_COMMAND = {
+    id: 'editor.action.triggerParameterHints',
+    title: 'Trigger Parameter Hints',
+};
+
+/**
+ * Wraps a completion provider so every accepted suggestion re-opens
+ * parameter hints. Monaco only opens them for typed `(` and `,`, so without
+ * this a function accepted with Tab/Enter (which inserts the parentheses)
+ * shows no hint, and accepting a column inside a call closes the open one.
+ * Outside a known call the signature provider returns nothing, so the
+ * command is a no-op there.
+ */
+export function withParameterHints<M, P, R extends {suggestions: object[]}>(provider: {
+    triggerCharacters: string[];
+    provideCompletionItems: (model: M, position: P) => Promise<R>;
+}) {
+    return {
+        triggerCharacters: provider.triggerCharacters,
+        provideCompletionItems: async (model: M, position: P) => {
+            const result = await provider.provideCompletionItems(model, position);
+            return {
+                ...result,
+                suggestions: result.suggestions.map((s) => ({
+                    ...s,
+                    command: PARAMETER_HINTS_COMMAND,
+                })),
+            };
+        },
+    };
+}
+
 let sqlCompletionProvider: {dispose: () => void} | null = null;
 // Parameter hints for the dialect's built-in functions; follows the
 // completion provider's lifecycle.
@@ -316,7 +349,7 @@ export const registerSqlAutocomplete = (
     const functionItems = functionCompletions(dialectFunctions(driver), syntaxWords);
     const keywords =
         functionItems.size > 0 ? [...syntaxWords, ...functionItems.keys()] : syntaxWords;
-    const provider = monaco.languages.registerCompletionItemProvider('sql', {
+    const completionProvider = {
         triggerCharacters: ['.', ' '],
         provideCompletionItems: async (
             model: {
@@ -885,11 +918,18 @@ export const registerSqlAutocomplete = (
                     : {}),
             };
         },
-    });
+    };
+
+    // Parameter hints exist only for dialects with a function catalogue.
+    const hasParameterHints = dialectFunctions(driver).length > 0;
+    const provider = monaco.languages.registerCompletionItemProvider(
+        'sql',
+        hasParameterHints ? withParameterHints(completionProvider) : completionProvider,
+    );
 
     sqlCompletionProvider?.dispose();
     sqlCompletionProvider = provider;
     sqlSignatureProvider?.dispose();
-    sqlSignatureProvider = registerSqlSignatureHelp(monaco, driver);
+    sqlSignatureProvider = hasParameterHints ? registerSqlSignatureHelp(monaco, driver) : null;
     return provider;
 };

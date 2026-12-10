@@ -2121,3 +2121,80 @@ describe('parameter hint lifecycle', () => {
         expect(monaco.languages.registerSignatureHelpProvider).not.toHaveBeenCalled();
     });
 });
+
+describe('re-opening parameter hints after accepting a suggestion', () => {
+    type Suggestion = {label: string; command?: {id: string}};
+    const capabilities = (sqlDialect: string): DriverCapabilities => ({
+        schemas: false,
+        views: true,
+        routines: false,
+        file_based: false,
+        folder_based: false,
+        identifier_quote: '`',
+        alter_primary_key: false,
+        sql_dialect: sqlDialect,
+    });
+
+    const complete = async (driver: DriverCapabilities, before: string) => {
+        const monaco = {
+            languages: {
+                CompletionItemKind: {Field: 1, Keyword: 2, Class: 3, Function: 10},
+                CompletionItemInsertTextRule: {InsertAsSnippet: 4},
+                registerCompletionItemProvider: vi.fn(() => ({dispose: vi.fn()})),
+            },
+        };
+        registerSqlAutocomplete(
+            monaco as unknown as Parameters<typeof registerSqlAutocomplete>[0],
+            'conn1',
+            [{name: 'orders'}],
+            undefined,
+            driver,
+        );
+        const provider = monaco.languages.registerCompletionItemProvider.mock.calls[0][1] as {
+            triggerCharacters: string[];
+            provideCompletionItems: (
+                model: unknown,
+                position: {lineNumber: number; column: number},
+            ) => Promise<{suggestions: Suggestion[]}>;
+        };
+        const word = before.match(/[A-Za-z0-9_]*$/)?.[0] ?? '';
+        const model = {
+            ...createMockModel(before),
+            getWordUntilPosition: vi.fn(() => ({
+                word,
+                startColumn: before.length - word.length + 1,
+                endColumn: before.length + 1,
+            })),
+        };
+        const result = await provider.provideCompletionItems(model, {
+            lineNumber: 1,
+            column: before.length + 1,
+        });
+        return {provider, suggestions: result.suggestions};
+    };
+
+    afterEach(() => disposeSqlAutocomplete());
+
+    it('attaches the trigger-parameter-hints command to every MySQL suggestion', async () => {
+        // Functions (Tab inserts the parentheses) and anything accepted
+        // inside a call, such as a keyword like OR, re-open the hint.
+        const {provider, suggestions} = await complete(
+            capabilities('mysql'),
+            'SELECT GROUP_CONCAT(o',
+        );
+        expect(provider.triggerCharacters).toEqual(['.', ' ']);
+        expect(suggestions.length).toBeGreaterThan(0);
+        for (const s of suggestions) {
+            expect(s.command?.id, s.label).toBe('editor.action.triggerParameterHints');
+        }
+        // Labels follow the typed lowercase prefix (keyword case "match").
+        expect(suggestions.some((s) => s.label === 'or')).toBe(true);
+        expect(suggestions.some((s) => s.label === 'oct')).toBe(true);
+    });
+
+    it('leaves suggestions untouched on dialects without parameter hints', async () => {
+        const {suggestions} = await complete(capabilities('postgres'), 'SELECT o');
+        expect(suggestions.length).toBeGreaterThan(0);
+        expect(suggestions.every((s) => s.command === undefined)).toBe(true);
+    });
+});
