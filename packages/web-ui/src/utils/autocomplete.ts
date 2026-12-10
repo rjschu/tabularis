@@ -14,6 +14,7 @@ import {maskNestedSqlBodies, parseDerivedTables} from './derivedTables';
 import {dialectOptions, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
 import {dialectFunctions, functionCompletions, functionInsertText} from './sqlFunctions';
+import {registerSqlSignatureHelp} from './sqlSignatureHelp';
 import {
     loadSqlSnippets,
     normalizeDriverToDialect,
@@ -284,10 +285,15 @@ export function findOpenIdentifierQuote(
 }
 
 let sqlCompletionProvider: {dispose: () => void} | null = null;
+// Parameter hints for the dialect's built-in functions; follows the
+// completion provider's lifecycle.
+let sqlSignatureProvider: {dispose: () => void} | null = null;
 
 export const disposeSqlAutocomplete = (): void => {
     sqlCompletionProvider?.dispose();
     sqlCompletionProvider = null;
+    sqlSignatureProvider?.dispose();
+    sqlSignatureProvider = null;
 };
 
 export const registerSqlAutocomplete = (
@@ -883,5 +889,7 @@ export const registerSqlAutocomplete = (
 
     sqlCompletionProvider?.dispose();
     sqlCompletionProvider = provider;
+    sqlSignatureProvider?.dispose();
+    sqlSignatureProvider = registerSqlSignatureHelp(monaco, driver);
     return provider;
 };

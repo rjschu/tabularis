@@ -2,6 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {
     applyKeywordCase,
     clearAutocompleteCache,
+    disposeSqlAutocomplete,
     findOpenIdentifierQuote,
     getTableColumns,
     needsKeywordCaseRetrigger,
@@ -2041,5 +2042,82 @@ describe('built-in dialect function suggestions', () => {
             expect(byLabel(suggestions, 'GROUP_CONCAT')).toBeUndefined();
             expect(suggestions.some((s) => s.kind === FUNCTION_KIND)).toBe(false);
         }
+    });
+});
+
+describe('parameter hint lifecycle', () => {
+    const mysqlPlugin: DriverCapabilities = {
+        schemas: false,
+        views: true,
+        routines: false,
+        file_based: false,
+        folder_based: false,
+        identifier_quote: '`',
+        alter_primary_key: false,
+        sql_dialect: 'mysql',
+    };
+    const createMonacoWithSignatureHelp = () => {
+        const signatureDisposals: ReturnType<typeof vi.fn>[] = [];
+        return {
+            signatureDisposals,
+            monaco: {
+                languages: {
+                    CompletionItemKind: {Field: 1, Keyword: 2, Class: 3},
+                    registerCompletionItemProvider: vi.fn(() => ({dispose: vi.fn()})),
+                    registerSignatureHelpProvider: vi.fn(() => {
+                        const dispose = vi.fn();
+                        signatureDisposals.push(dispose);
+                        return {dispose};
+                    }),
+                },
+            },
+        };
+    };
+    type MonacoArg = Parameters<typeof registerSqlAutocomplete>[0];
+
+    afterEach(() => disposeSqlAutocomplete());
+
+    it('registers hints with the completion provider and disposes them together', () => {
+        const {monaco, signatureDisposals} = createMonacoWithSignatureHelp();
+        registerSqlAutocomplete(
+            monaco as unknown as MonacoArg,
+            'conn1',
+            [],
+            undefined,
+            mysqlPlugin,
+        );
+        expect(monaco.languages.registerSignatureHelpProvider).toHaveBeenCalledTimes(1);
+
+        disposeSqlAutocomplete();
+        expect(signatureDisposals[0]).toHaveBeenCalledTimes(1);
+    });
+
+    it('replaces the previous hint provider on re-registration', () => {
+        const {monaco, signatureDisposals} = createMonacoWithSignatureHelp();
+        registerSqlAutocomplete(
+            monaco as unknown as MonacoArg,
+            'conn1',
+            [],
+            undefined,
+            mysqlPlugin,
+        );
+        registerSqlAutocomplete(
+            monaco as unknown as MonacoArg,
+            'conn1',
+            [],
+            undefined,
+            mysqlPlugin,
+        );
+        expect(signatureDisposals[0]).toHaveBeenCalledTimes(1);
+        expect(signatureDisposals[1]).not.toHaveBeenCalled();
+    });
+
+    it('registers no hints for a postgres connection', () => {
+        const {monaco} = createMonacoWithSignatureHelp();
+        registerSqlAutocomplete(monaco as unknown as MonacoArg, 'conn1', [], undefined, {
+            ...mysqlPlugin,
+            sql_dialect: 'postgres',
+        });
+        expect(monaco.languages.registerSignatureHelpProvider).not.toHaveBeenCalled();
     });
 });
