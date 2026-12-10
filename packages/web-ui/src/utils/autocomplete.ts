@@ -13,6 +13,8 @@ import {
 import {maskNestedSqlBodies, parseDerivedTables} from './derivedTables';
 import {dialectOptions, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
+import {dialectFunctions, functionCompletions, functionInsertText} from './sqlFunctions';
+import {registerSqlSignatureHelp} from './sqlSignatureHelp';
 import {
     loadSqlSnippets,
     normalizeDriverToDialect,
@@ -283,10 +285,15 @@ export function findOpenIdentifierQuote(
 }
 
 let sqlCompletionProvider: {dispose: () => void} | null = null;
+// Parameter hints for the dialect's built-in functions; follows the
+// completion provider's lifecycle.
+let sqlSignatureProvider: {dispose: () => void} | null = null;
 
 export const disposeSqlAutocomplete = (): void => {
     sqlCompletionProvider?.dispose();
     sqlCompletionProvider = null;
+    sqlSignatureProvider?.dispose();
+    sqlSignatureProvider = null;
 };
 
 export const registerSqlAutocomplete = (
@@ -300,10 +307,15 @@ export const registerSqlAutocomplete = (
     driverId?: string | null,
 ) => {
     // Declared `sql_syntax` keywords and functions join the shared list.
-    const keywords = syntaxKeywords(
+    const syntaxWords = syntaxKeywords(
         SQL_KEYWORDS,
         resolveSqlSyntax(typeof driver === 'object' ? driver : null),
     );
+    // The dialect's built-in functions (MySQL for now) follow; a name that is
+    // already a keyword above keeps its keyword completion.
+    const functionItems = functionCompletions(dialectFunctions(driver), syntaxWords);
+    const keywords =
+        functionItems.size > 0 ? [...syntaxWords, ...functionItems.keys()] : syntaxWords;
     const provider = monaco.languages.registerCompletionItemProvider('sql', {
         triggerCharacters: ['.', ' '],
         provideCompletionItems: async (
@@ -781,12 +793,33 @@ export const registerSqlAutocomplete = (
                           // Only the displayed/inserted text is re-cased; filtering,
                           // relevance and sortText keep using the canonical uppercase kw.
                           const text = applyKeywordCase(kw, keywordCase, typedPrefix);
+                          const sortText = relevance === 'high' ? `2_0_${kw}` : `2_1_${kw}`;
+                          const fnInfo = functionItems.get(kw);
+                          if (fnInfo) {
+                              const {insertText, asSnippet} = functionInsertText(fnInfo, text);
+                              return {
+                                  label: text,
+                                  kind: monaco.languages.CompletionItemKind.Function ?? 1,
+                                  detail: fnInfo.signature,
+                                  documentation: fnInfo.description,
+                                  insertText,
+                                  ...(asSnippet
+                                      ? {
+                                            insertTextRules:
+                                                monaco.languages.CompletionItemInsertTextRule
+                                                    ?.InsertAsSnippet ?? 4,
+                                        }
+                                      : {}),
+                                  range,
+                                  sortText,
+                              };
+                          }
                           return {
                               label: text,
                               kind: monaco.languages.CompletionItemKind.Keyword,
                               insertText: text,
                               range,
-                              sortText: relevance === 'high' ? `2_0_${kw}` : `2_1_${kw}`,
+                              sortText,
                           };
                       })
                 : [];
@@ -856,5 +889,7 @@ export const registerSqlAutocomplete = (
 
     sqlCompletionProvider?.dispose();
     sqlCompletionProvider = provider;
+    sqlSignatureProvider?.dispose();
+    sqlSignatureProvider = registerSqlSignatureHelp(monaco, driver);
     return provider;
 };
