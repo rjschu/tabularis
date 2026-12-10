@@ -180,7 +180,8 @@ export function useOpenDataFile(): OpenDataFile {
                 const drivers = await client.call('get_registered_drivers', undefined);
                 let files = requested;
                 if (!files) {
-                    const chosen = await platform.chooseInputFile({
+                    // Several files can be picked at once; each becomes a table.
+                    const chosen = await platform.chooseInputFiles({
                         title: t('dataFiles.open'),
                         filters: [
                             {
@@ -189,8 +190,8 @@ export function useOpenDataFile(): OpenDataFile {
                             },
                         ],
                     });
-                    if (!chosen) return {kind: 'idle'};
-                    files = [chosen];
+                    if (chosen.length === 0) return {kind: 'idle'};
+                    files = chosen;
                 }
                 const support = classifyDataFiles(files, drivers);
                 if (support.unknown.length > 0) {

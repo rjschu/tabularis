@@ -222,6 +222,49 @@ describe('BrowserPlatformCapabilities file transfers', () => {
     });
 });
 
+describe('BrowserPlatformCapabilities multi-file selection', () => {
+    it('registers each picked file under its own opaque reference', async () => {
+        const fileOf = (name: string, text: string) =>
+            ({
+                name,
+                arrayBuffer: vi.fn().mockResolvedValue(new TextEncoder().encode(text).buffer),
+            }) as unknown as File;
+        const filesPicker = vi
+            .fn()
+            .mockResolvedValue([fileOf('orders.csv', 'a'), fileOf('legs.csv', 'b')]);
+        const filePicker = vi.fn();
+        const capabilities = new BrowserPlatformCapabilities(
+            clientFixture({}),
+            filePicker,
+            false,
+            filesPicker,
+        );
+
+        const selected = await capabilities.chooseInputFiles({
+            filters: [{name: 'Data', extensions: ['csv', 'tsv']}],
+        });
+
+        expect(filesPicker).toHaveBeenCalledWith('.csv,.tsv');
+        expect(filePicker).not.toHaveBeenCalled();
+        expect(selected.map((f) => f.name)).toEqual(['orders.csv', 'legs.csv']);
+        expect(new Set(selected.map((f) => f.reference)).size).toBe(2);
+        for (const file of selected) expect(file.reference).toMatch(/^browser-file:/);
+        await expect(
+            capabilities.readInputFile(selected[1].reference).then((c) => Array.from(c)),
+        ).resolves.toEqual(Array.from(new TextEncoder().encode('b')));
+    });
+
+    it('returns an empty list when the picker is cancelled', async () => {
+        const capabilities = new BrowserPlatformCapabilities(
+            clientFixture({}),
+            vi.fn(),
+            false,
+            vi.fn().mockResolvedValue([]),
+        );
+        await expect(capabilities.chooseInputFiles()).resolves.toEqual([]);
+    });
+});
+
 describe('BrowserPlatformCapabilities BLOB transfers', () => {
     it('resolves session-scoped upload previews without exposing a path', async () => {
         const uploadedBlobUrl = vi.fn((token: string) => `/api/v1/uploads/blobs/${token}`);
